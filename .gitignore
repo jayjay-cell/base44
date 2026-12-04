@@ -1,6 +1,6 @@
 node_modules
 .next
-projects
+/projects/
 # secrets: never commit real keys (.env.example documents the shape)
 .env
 .env*.local
