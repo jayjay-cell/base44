@@ -1,0 +1,9 @@
+node_modules
+.next
+projects
+# secrets: never commit real keys (.env.example documents the shape)
+.env
+.env*.local
+# build caches
+*.tsbuildinfo
+next-env.d.ts

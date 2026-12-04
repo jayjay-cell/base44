@@ -1,0 +1,58 @@
+/* source(none) + @source: only scan the builder's own code for classes,
+   not template/ or projects/ (which have their own Tailwind setup). */
+@import "tailwindcss" source(none);
+@source "./";
+@source "../components";
+@source "../lib";
+
+/* Design tokens. A restrained, near-monochrome palette: graphite surfaces,
+   white as the accent, hairline borders. Fonts come from next/font in layout.tsx. */
+@theme {
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-base: #0a0a0a; /* page background */
+  --color-surface: #111111; /* panels, cards, inputs */
+  --color-raised: #171717; /* hover / selected */
+  --color-line: rgb(255 255 255 / 0.08); /* borders */
+  --color-line-strong: rgb(255 255 255 / 0.14);
+  --color-fg: #ededed; /* primary text */
+  --color-muted: #a1a1a1; /* secondary text */
+  --color-faint: #6b6b6b; /* tertiary text, placeholders */
+}
+
+/* Reusable looks, so components don't repeat long class lists. */
+@utility btn-primary {
+  /* white button, black text */
+  background: #ededed;
+  color: #0a0a0a;
+  transition: background 0.15s;
+  &:hover { background: #ffffff; }
+  &:disabled { background: #262626; color: #6b6b6b; }
+}
+@utility btn-secondary {
+  border: 1px solid var(--color-line);
+  background: transparent;
+  color: var(--color-muted);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  &:hover { background: var(--color-raised); color: var(--color-fg); border-color: var(--color-line-strong); }
+}
+
+:root {
+  color-scheme: dark; /* dark native scrollbars, selects and inputs */
+}
+body {
+  background: var(--color-base);
+  color: var(--color-fg);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01", "cv11"; /* Geist's cleaner alternates */
+}
+::selection {
+  background: rgb(255 255 255 / 0.18);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.1) transparent;
+}
+select option {
+  background: #111111;
+}
