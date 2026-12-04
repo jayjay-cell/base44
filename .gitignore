@@ -1,6 +1,13 @@
 node_modules
 .next
+# generated apps and their chats (only the top-level folder)
 /projects/
+# Python environment and caches
+.venv
+__pycache__
+.pytest_cache
+# Vite's per-app cache
+.vite
 # secrets: never commit real keys (.env.example documents the shape)
 .env
 .env*.local

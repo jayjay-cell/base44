@@ -1,30 +1,22 @@
 "use client";
 // The editor: chat on the left, Preview / Code on the right.
-import { ArrowLeft, Code2, ExternalLink, Eye, Globe, Loader2, Monitor, PanelLeftClose, PanelLeftOpen, RotateCw, Smartphone, Tablet } from "lucide-react";
+import { ArrowLeft, Code2, ExternalLink, Eye, Globe, Loader2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatMessages } from "@/components/ChatMessages";
 import { CodeView } from "@/components/CodeView";
 import { Composer } from "@/components/Composer";
+import { Preview, previewUrl } from "@/components/Preview";
 import { Logo } from "@/components/Sidebar";
 import { applyEvent, type AgentEvent, type Attachment, type ChatMessage, type Mode } from "@/lib/chat";
 import { cn, streamChat, type AppSummary, type PendingMessage } from "@/lib/client";
 
-const DEVICES = {
-  desktop: { icon: Monitor, width: "100%" },
-  tablet: { icon: Tablet, width: "768px" },
-  mobile: { icon: Smartphone, width: "390px" },
-};
+type LoadedApp = AppSummary & { chat: ChatMessage[]; port: number; busy: boolean };
 
-// src/pages/Home.tsx → "/", src/pages/PricingPlans.tsx → "/pricing-plans" (matches the system prompt).
-function pagesFrom(files: string[]) {
-  return files
-    .map((f) => f.match(/^src\/pages\/([A-Za-z0-9]+)\.tsx$/)?.[1])
-    .filter((n): n is string => !!n)
-    .map((n) => ({ name: n.replace(/([a-z0-9])([A-Z])/g, "$1 $2"), route: n === "Home" ? "/" : "/" + n.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase() }))
-    .sort((a, b) => (a.route === "/" ? -1 : b.route === "/" ? 1 : a.name.localeCompare(b.name)));
-}
+// Has the agent written any file in this reply yet?
+const wroteFile = (m?: ChatMessage) =>
+  m?.role === "assistant" && m.parts.some((p) => p.kind === "tool" && (p.name === "write_file" || p.name === "edit_file"));
 
 export default function EditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -38,13 +30,10 @@ export default function EditorPage() {
   const [mode, setMode] = useState<Mode>("build");
   const [images, setImages] = useState<Attachment[]>([]);
   const [tab, setTab] = useState<"preview" | "code">("preview");
-  const [device, setDevice] = useState<keyof typeof DEVICES>("desktop");
   const [route, setRoute] = useState("/");
   const [files, setFiles] = useState<string[]>([]);
   const [chatOpen, setChatOpen] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0); // bump to reload the iframe
   const [editingName, setEditingName] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const loadFiles = useCallback(
@@ -52,11 +41,20 @@ export default function EditorPage() {
     [id],
   );
 
+  // Fetch the app (this also starts its preview server) and show its saved state.
+  const loadApp = useCallback(async (): Promise<LoadedApp | null> => {
+    const res = await fetch(`/api/projects/${id}`);
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error ?? "Could not load the app");
+      return null;
+    }
+    return data;
+  }, [id]);
+
   // Send a message and apply the streamed events to the last (assistant) message.
   const send = useCallback(
     async ({ message, mode, images }: PendingMessage) => {
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
       setBusy(true);
       const userMsg: ChatMessage = { role: "user", text: message, mode, images: images.map((i) => `data:${i.mediaType};base64,${i.data}`) };
       setChat((c) => [...c, userMsg, { role: "assistant", parts: [] }]);
@@ -66,11 +64,10 @@ export default function EditorPage() {
           return last?.role === "assistant" ? [...c.slice(0, -1), { ...last, parts: applyEvent(last.parts, e) }] : c;
         });
       try {
-        await streamChat({ projectId: id, message, mode, images }, update, ctrl.signal);
+        await streamChat({ projectId: id, message, mode, images }, update);
       } catch (err) {
-        update(ctrl.signal.aborted ? { type: "stopped" } : { type: "error", message: (err as Error).message });
+        update({ type: "error", message: (err as Error).message });
       } finally {
-        abortRef.current = null;
         setBusy(false);
         loadFiles();
       }
@@ -78,14 +75,11 @@ export default function EditorPage() {
     [id, loadFiles],
   );
 
-  // Load the app (this also starts its dev server), then send the message the home page left.
+  // Load the app, then send the message the home page left for it.
   useEffect(() => {
     let cancelled = false; // React dev mode runs effects twice; only the last run continues
-    (async () => {
-      const res = await fetch(`/api/projects/${id}`);
-      const data = await res.json();
-      if (cancelled) return;
-      if (!res.ok) return setError(data.error);
+    loadApp().then((data) => {
+      if (cancelled || !data) return;
       setApp(data);
       setChat(data.chat);
       setPort(data.port);
@@ -97,25 +91,25 @@ export default function EditorPage() {
         sessionStorage.removeItem(key);
         send(JSON.parse(pending));
       }
-    })();
+    });
     return () => {
       cancelled = true;
     };
-  }, [id, loadFiles, send]);
+  }, [id, loadApp, loadFiles, send]);
 
-  // If the page was refreshed mid-run we can't rejoin the stream, so poll until it ends.
+  // A run started before a page refresh keeps going on the server. Follow it by polling:
+  // the app's chat includes the turn in progress.
   useEffect(() => {
     if (!serverBusy) return;
     const timer = setInterval(async () => {
-      const data = await fetch(`/api/projects/${id}`).then((r) => r.json());
-      if (!data.busy) {
-        setChat(data.chat);
-        setServerBusy(false);
-        loadFiles();
-      }
-    }, 2000);
+      const data = await loadApp();
+      if (!data) return;
+      setChat(data.chat);
+      loadFiles(); // so the preview's page list keeps up
+      if (!data.busy) setServerBusy(false);
+    }, 1500);
     return () => clearInterval(timer);
-  }, [serverBusy, id, loadFiles]);
+  }, [serverBusy, loadApp, loadFiles]);
 
   // Keep the chat scrolled to the newest message.
   useEffect(() => {
@@ -146,12 +140,9 @@ export default function EditorPage() {
       </div>
     );
 
-  const pages = pagesFrom(files);
-  const previewUrl = port ? `http://localhost:${port}/#${route}` : "";
   const working = busy || serverBusy;
   // First build: cover the blank preview until the agent writes its first file.
-  const lastMsg = chat[chat.length - 1];
-  const firstBuild = working && chat.length <= 2 && !(lastMsg?.role === "assistant" && lastMsg.parts.some((p) => p.kind === "tool" && (p.name === "write_file" || p.name === "edit_file")));
+  const firstBuild = working && chat.length <= 2 && !wroteFile(chat[chat.length - 1]);
   const iconBtn = "rounded-md p-1.5 text-faint transition hover:bg-raised hover:text-fg";
 
   return (
@@ -198,7 +189,7 @@ export default function EditorPage() {
         <button onClick={() => setChatOpen(!chatOpen)} title={chatOpen ? "Hide chat" : "Show chat"} className={cn(iconBtn, "ml-auto")}>
           {chatOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
         </button>
-        <a href={previewUrl} target="_blank" rel="noreferrer" className="btn-secondary flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px]">
+        <a href={previewUrl(port, route)} target="_blank" rel="noreferrer" className="btn-secondary flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px]">
           <ExternalLink size={13} /> Open
         </a>
       </header>
@@ -214,19 +205,14 @@ export default function EditorPage() {
                   <p className="mt-1.5 text-[13px] text-faint">Describe your app below. Changes appear live on the right.</p>
                 </div>
               ) : (
-                <ChatMessages messages={chat} busy={busy} />
-              )}
-              {serverBusy && (
-                <p className="mt-4 flex items-center gap-2 text-[13px] text-faint">
-                  <Loader2 size={13} className="animate-spin" /> Still working on your last message…
-                </p>
+                <ChatMessages messages={chat} busy={working} />
               )}
               <div ref={bottomRef} />
             </div>
             <div className="p-3 pt-0">
               <Composer
                 value={input} onChange={setInput} onSubmit={submit} busy={working}
-                onStop={busy ? () => abortRef.current?.abort() : undefined}
+                onStop={() => fetch(`/api/projects/${id}/stop`, { method: "POST" })}
                 mode={mode} onModeChange={setMode} images={images} onImagesChange={setImages}
                 placeholder={working ? "Working…" : mode === "discuss" ? "Ask a question or plan a change…" : "Describe a change…"}
               />
@@ -237,52 +223,7 @@ export default function EditorPage() {
         {/* Preview or code */}
         <main className="flex min-w-0 flex-1 flex-col">
           {tab === "preview" ? (
-            <>
-              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-2.5">
-                <button onClick={() => setReloadKey((k) => k + 1)} title="Reload preview" className={iconBtn}>
-                  <RotateCw size={14} />
-                </button>
-                {/* Address bar with page picker */}
-                <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-surface px-2.5 text-[12.5px] ring-1 ring-line">
-                  <span className="truncate text-faint">localhost:{port}<span className="text-muted">/#{route}</span></span>
-                  <select value={route} onChange={(e) => setRoute(e.target.value)}
-                    className="ml-auto cursor-pointer bg-transparent text-[12.5px] text-fg outline-none">
-                    {(pages.length ? pages : [{ name: "Home", route: "/" }]).map((p) => (
-                      <option key={p.route} value={p.route}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex gap-0.5 rounded-md bg-surface p-0.5 ring-1 ring-line">
-                  {(Object.keys(DEVICES) as (keyof typeof DEVICES)[]).map((d) => {
-                    const Icon = DEVICES[d].icon;
-                    return (
-                      <button key={d} onClick={() => setDevice(d)} title={d}
-                        className={cn("grid h-6 w-7 place-items-center rounded transition",
-                          device === d ? "bg-raised text-fg" : "text-faint hover:text-fg")}>
-                        <Icon size={13} strokeWidth={1.75} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className={cn("flex min-h-0 flex-1 justify-center overflow-auto", device !== "desktop" && "bg-surface/40 p-8")}>
-                <div style={{ width: DEVICES[device].width }}
-                  className={cn("relative h-full max-w-full bg-white",
-                    device !== "desktop" && "overflow-hidden rounded-[20px] ring-1 ring-line-strong shadow-[0_30px_80px_-30px_rgba(0,0,0,0.9)]")}>
-                  {port && <iframe key={`${reloadKey}`} src={previewUrl} title="Preview" className="h-full w-full" />}
-                  {(firstBuild || !port) && (
-                    <div className="absolute inset-0 grid place-items-center bg-base">
-                      <div className="text-center">
-                        <Loader2 size={20} className="mx-auto animate-spin text-muted" />
-                        <p className="mt-4 text-[15px] font-medium text-fg">{port ? "Building your app" : "Starting preview"}</p>
-                        <p className="mt-1 text-[13px] text-faint">{port ? "It appears here as soon as the first file is written." : "Starting the dev server…"}</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </>
+            <Preview port={port} files={files} building={firstBuild} route={route} onRouteChange={setRoute} />
           ) : (
             <CodeView projectId={id} files={files} />
           )}

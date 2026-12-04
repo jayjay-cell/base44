@@ -11,7 +11,6 @@
     "skipLibCheck": true,
     "module": "esnext",
     "moduleResolution": "bundler",
-    "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "react-jsx",
@@ -39,6 +38,7 @@
   "exclude": [
     "node_modules",
     "template",
-    "projects"
+    "projects",
+    "backend"
   ]
 }

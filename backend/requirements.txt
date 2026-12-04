@@ -1,0 +1,8 @@
+fastapi>=0.165
+uvicorn[standard]>=0.55
+anthropic>=2.17
+python-dotenv>=1.2
+httpx>=0.29
+pytest>=9
+# FastAPI 0.165 calls an OpenTelemetry API that changed in 1.46; remove once FastAPI supports it
+opentelemetry-api>=1.44,<1.46

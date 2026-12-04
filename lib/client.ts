@@ -8,17 +8,16 @@ export type AppSummary ={ id: string; name: string; createdAt: number; updatedAt
 // A message waiting to be sent when the editor opens (set by the home page).
 export type PendingMessage = { message: string; mode: Mode; images: Attachment[] };
 
-// POST a chat message and call onEvent for each SSE event as it arrives.
+// POST a chat message and call onEvent for each SSE event as it arrives. The stream ends
+// when the run does, including after Stop (POST /api/projects/:id/stop), which ends it as "stopped".
 export async function streamChat(
   body: { projectId: string; message: string; mode: Mode; images: Attachment[] },
   onEvent: (e: AgentEvent) => void,
-  signal: AbortSignal,
 ) {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    signal,
   });
   if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
 
@@ -32,6 +31,7 @@ export async function streamChat(
     buffer += decoder.decode(value, { stream: true });
     const chunks = buffer.split("\n\n");
     buffer = chunks.pop()!; // the last chunk may be incomplete; keep it for later
+    // Lines starting with ":" are keep-alives from the server; skip them.
     for (const chunk of chunks) if (chunk.startsWith("data: ")) onEvent(JSON.parse(chunk.slice(6)));
   }
 }

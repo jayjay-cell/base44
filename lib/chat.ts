@@ -1,6 +1,6 @@
-// Chat types and logic shared by the server and the browser (no Node imports here).
-// The server turns agent events into a ChatMessage and saves it; the browser runs the
-// same applyEvent() on the live stream, so what you see live is exactly what gets saved.
+// Chat types, and applyEvent(), which folds the agent's streamed events into a message.
+// The Python server saves replies with apply_event() in backend/main.py, which does the
+// same thing, so what you see live is exactly what gets saved. Keep the two in sync.
 
 export type Mode = "build" | "discuss"; // discuss = talk and plan, no file changes
 
